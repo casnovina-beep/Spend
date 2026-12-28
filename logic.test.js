@@ -68,6 +68,14 @@ t('byCategory sorts descending', () => {
   assert.deepStrictEqual(r, [{ category: 'b', total: 5 }, { category: 'a', total: 3 }]);
 });
 
+t('inMonth: calendar month only, year boundary safe', () => {
+  const txs = [{ date: '2026-12-01', amount: 1 }, { date: '2026-12-31', amount: 2 }, { date: '2027-01-01', amount: 4 },
+    { date: '2025-12-15', amount: 8 }, { date: '2026-11-30', amount: 16 }];
+  assert.strictEqual(L.sum(L.inMonth(txs, 2026, 11)), 3);   // Dec 2026
+  assert.strictEqual(L.sum(L.inMonth(txs, 2027, 0)), 4);    // Jan 2027
+  assert.strictEqual(L.inMonth(txs, 2026, 0).length, 0);    // Jan 2026 empty
+});
+
 // ---------- bills / installments ----------
 const D = (y, m, d, h) => new Date(y, m - 1, d, h || 12);
 t('nextDue: clamps day 31 in February and rolls to next month', () => {

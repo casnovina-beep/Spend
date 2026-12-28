@@ -45,14 +45,28 @@ const dbPut = (n, o) => store(n, 'readwrite', (s) => s.put(o));
 const dbDel = (n, id) => store(n, 'readwrite', (s) => s.delete(id));
 
 // ---------- render ----------
+const view = { y: new Date().getFullYear(), m: new Date().getMonth() };
+function shiftMonth(delta) {
+  const d = new Date(view.y, view.m + delta, 1);
+  view.y = d.getFullYear(); view.m = d.getMonth();
+  render();
+}
+$('#mPrev').addEventListener('click', () => shiftMonth(-1));
+$('#mNext').addEventListener('click', () => shiftMonth(1));
+
 async function render() {
   const [all, bills, cards] = await Promise.all([dbAll('tx'), dbAll('bills'), dbAll('cards')]);
   const now = new Date();
-  const p = L.periodFor(now, S.payday);
-  const txs = L.inPeriod(all, p).sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
+  const txs = L.inMonth(all, view.y, view.m).sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
 
-  // safe-to-spend
+  // month navigator
+  $('#mLabel').textContent = new Date(view.y, view.m, 1).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
+  $('#mTotal').textContent = '฿' + fmt(L.sum(txs));
+  $('#mNext').disabled = view.y === now.getFullYear() && view.m === now.getMonth();
+
+  // safe-to-spend: only shown once a budget is set
   const today = $('#today');
+  $('#homeCard').hidden = !(S.budget > 0);
   if (S.budget > 0) {
     const r = L.safeToSpend({ txs: all, now: now, budget: S.budget, fixedBills: S.fixedBills, payday: S.payday });
     today.textContent = (r.leftToday < 0 ? '-' : '') + '฿' + fmt(Math.abs(r.leftToday));
@@ -85,7 +99,7 @@ async function render() {
   const cardName = {}; cards.forEach((c) => { cardName[c.id] = c.name; });
   const list = $('#list');
   list.replaceChildren();
-  if (!txs.length) list.append(el('div', 'ยังไม่มีรายการในรอบนี้', 'mute'));
+  if (!txs.length) list.append(el('div', 'ยังไม่มีรายการในเดือนนี้', 'mute'));
   txs.forEach((t) => {
     const row = el('div', null, 'tx');
     const left = el('div');
@@ -96,7 +110,7 @@ async function render() {
     list.append(row);
   });
   const rw = L.rewards(txs, cards);
-  $('#rewardLine').textContent = rw > 0 ? 'คืนเงิน/แต้มโดยประมาณรอบนี้ ≈ ฿' + rw.toLocaleString('th-TH', { maximumFractionDigits: 2 }) + ' (คำนวณจากอัตราที่ตั้งเอง ไม่ใช่ยอดจริงจากธนาคาร)' : '';
+  $('#rewardLine').textContent = rw > 0 ? 'คืนเงิน/แต้มโดยประมาณเดือนนี้ ≈ ฿' + rw.toLocaleString('th-TH', { maximumFractionDigits: 2 }) + ' (คำนวณจากอัตราที่ตั้งเอง ไม่ใช่ยอดจริงจากธนาคาร)' : '';
 
   // bills list
   const billList = $('#billList'); billList.replaceChildren();

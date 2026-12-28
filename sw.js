@@ -1,6 +1,6 @@
 'use strict';
 // Bump CACHE when you change any shell file, otherwise phones keep the old copy.
-const CACHE = 'spend-shell-v2';
+const CACHE = 'spend-shell-v3';
 const SHELL = ['./', './index.html', './app.js', './logic.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

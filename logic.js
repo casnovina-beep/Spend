@@ -33,6 +33,12 @@
     });
   }
 
+  // Calendar month (m0 = 0..11). Dates are 'YYYY-MM-DD' so a prefix match is exact.
+  function inMonth(txs, y, m0) {
+    const prefix = y + '-' + pad(m0 + 1) + '-';
+    return txs.filter(function (t) { return typeof t.date === 'string' && t.date.indexOf(prefix) === 0; });
+  }
+
   function sum(txs) { return txs.reduce(function (a, t) { return a + (+t.amount || 0); }, 0); }
 
   // Daily allowance = (budget - fixed bills - spent before today) / days left (today included).
@@ -175,7 +181,7 @@
 
   const api = { fmtYMD: fmtYMD, parseYMD: parseYMD, periodFor: periodFor, inPeriod: inPeriod,
     safeToSpend: safeToSpend, byCategory: byCategory, cleanExtraction: cleanExtraction, sum: sum,
-    nextDue: nextDue, currentDue: currentDue, upcoming: upcoming, markPaid: markPaid,
+    inMonth: inMonth, nextDue: nextDue, currentDue: currentDue, upcoming: upcoming, markPaid: markPaid,
     parseRules: parseRules, rateFor: rateFor, bestCards: bestCards, rewards: rewards,
     buildSlipPrompt: buildSlipPrompt, extractJson: extractJson };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
