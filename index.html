@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1f1a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Spend</title>
+<style>
+:root{--bg:#0f1f1a;--card:#17302a;--ink:#eaf5ef;--mute:#8fb0a3;--acc:#4ade80;--bad:#f87171;--line:#244339}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,"Noto Sans Thai",sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:520px;margin:0 auto;padding:16px}
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
+.mute{color:var(--mute);font-size:14px}
+.big{font-size:44px;font-weight:700;letter-spacing:-1px}
+.big.over{color:var(--bad)}
+.row{display:flex;gap:8px}
+button,select,input{font:inherit;color:var(--ink)}
+button{border:0;border-radius:12px;padding:12px 14px;background:var(--line);cursor:pointer}
+button.primary{background:var(--acc);color:#06210f;font-weight:600}
+button.danger{background:#7f1d1d}
+.row button{flex:1}
+input,select{width:100%;background:#0f1f1a;border:1px solid var(--line);border-radius:10px;padding:10px;margin:4px 0 10px}
+label{font-size:13px;color:var(--mute)}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:4px 0 10px}
+.bar>i{display:block;height:100%;background:var(--acc)}
+.tx{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.tx:first-child{border-top:0}
+dialog{width:min(92vw,480px);border:0;border-radius:16px;background:var(--card);color:var(--ink);padding:16px}
+dialog::backdrop{background:#000a}
+#slipPrev{max-width:100%;max-height:160px;border-radius:8px;margin-bottom:8px}
+details summary{cursor:pointer;padding:4px 0}
+h3{margin:0 0 8px;font-size:15px;color:var(--mute);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <div class="mute">ใช้ได้อีกวันนี้</div>
+    <div class="big" id="today">–</div>
+    <div class="mute" id="sub"></div>
+  </div>
+
+  <div class="row" style="margin-bottom:12px">
+    <button class="primary" id="addBtn">+ บันทึก</button>
+    <button id="slipBtn">📷 สลิป</button>
+    <input type="file" id="slipFile" accept="image/*" hidden>
+  </div>
+
+  <div class="card" id="catCard" hidden><h3>แยกตามหมวด (รอบนี้)</h3><div id="cats"></div></div>
+  <div class="card"><h3>รายการรอบนี้</h3><div id="list"></div></div>
+
+  <div class="card">
+    <details id="settings">
+      <summary>ตั้งค่า</summary>
+      <label>งบต่อรอบเงินเดือน (บาท)</label><input id="sBudget" type="number" inputmode="decimal" min="0">
+      <label>ค่าใช้จ่ายประจำที่หักล่วงหน้า (บาท)</label><input id="sFixed" type="number" inputmode="decimal" min="0">
+      <label>วันเงินเดือนออก (1-31)</label><input id="sPayday" type="number" inputmode="numeric" min="1" max="31">
+      <label>URL ของ proxy อ่านสลิป (เว้นว่างได้ = กรอกเอง)</label><input id="sProxy" type="url" placeholder="https://....workers.dev">
+      <label>APP_TOKEN ของ proxy</label><input id="sToken" type="password" autocomplete="off">
+      <div class="row"><button class="primary" id="sSave">บันทึกตั้งค่า</button><button id="exportBtn">ส่งออก CSV</button></div>
+      <p class="mute">ข้อมูลเก็บในเครื่องนี้เท่านั้น ถ้าล้างข้อมูลเบราว์เซอร์ ข้อมูลหาย ควรส่งออก CSV สำรองเป็นระยะ</p>
+    </details>
+  </div>
+</main>
+
+<dialog id="dlg">
+  <form id="form" method="dialog">
+    <img id="slipPrev" alt="" hidden>
+    <div class="mute" id="status" style="margin-bottom:8px"></div>
+    <label>ยอด (บาท)</label><input id="fAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required>
+    <label>ร้าน/ผู้รับ</label><input id="fMerchant" type="text" maxlength="80">
+    <label>หมวด</label><select id="fCat"></select>
+    <label>วันที่</label><input id="fDate" type="date" required>
+    <label>โน้ต</label><input id="fNote" type="text" maxlength="120">
+    <div class="row">
+      <button type="button" id="fCancel">ยกเลิก</button>
+      <button type="button" class="danger" id="fDelete" hidden>ลบ</button>
+      <button type="submit" class="primary">บันทึก</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
