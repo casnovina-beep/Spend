@@ -79,8 +79,105 @@
     return out;
   }
 
+  // ---------- bills / installments / card due dates ----------
+  // An item is { day: 1..31, since?: 'YYYY-MM-DD', paidFor?: 'YYYY-MM-DD', remaining?: number, active?: bool }.
+  // `paidFor` = the due date that was last marked paid. Used for bills AND credit cards (day = card due day).
+  function monthDue(y, m, day) {
+    const base = new Date(y, m, 1); // normalises m outside 0..11
+    return new Date(base.getFullYear(), base.getMonth(), clampDay(base.getFullYear(), base.getMonth(), day));
+  }
+  function nextDue(now, day) {
+    const t = startOfDay(now);
+    const d = monthDue(t.getFullYear(), t.getMonth(), day);
+    return d >= t ? d : monthDue(t.getFullYear(), t.getMonth() + 1, day);
+  }
+  // The due date the user should act on: an unpaid one up to 10 days overdue, else the next unpaid one.
+  function currentDue(item, now) {
+    const t = startOfDay(now), day = +item.day;
+    const nd = nextDue(now, day);
+    const prev = monthDue(nd.getFullYear(), nd.getMonth() - 1, day);
+    const prevS = fmtYMD(prev);
+    const overdueDays = Math.round((t - prev) / 86400000);
+    const paidPrev = item.paidFor && item.paidFor >= prevS;
+    if (!paidPrev && overdueDays >= 1 && overdueDays <= 10 && (!item.since || prevS >= item.since)) {
+      return { due: prev, daysUntil: -overdueDays };
+    }
+    let due = nd;
+    if (item.paidFor && item.paidFor >= fmtYMD(nd)) due = monthDue(nd.getFullYear(), nd.getMonth() + 1, day);
+    return { due: due, daysUntil: Math.round((due - t) / 86400000) };
+  }
+  function upcoming(items, now, windowDays) {
+    const out = [];
+    items.forEach(function (it) {
+      const day = +it.day;
+      if (it.active === false || !(day >= 1 && day <= 31)) return;
+      const c = currentDue(it, now);
+      if (c.daysUntil <= windowDays) out.push({ item: it, due: c.due, daysUntil: c.daysUntil });
+    });
+    return out.sort(function (a, b) { return a.daysUntil - b.daysUntil; });
+  }
+  function markPaid(item, now) {
+    const c = currentDue(item, now);
+    const n = Object.assign({}, item, { paidFor: fmtYMD(c.due) });
+    if (typeof n.remaining === 'number') {
+      n.remaining = Math.max(0, n.remaining - 1);
+      if (n.remaining === 0) n.active = false;
+    }
+    return n;
+  }
+
+  // ---------- credit cards: rules + best card ----------
+  // "อาหาร=5" lines (newline or comma separated) -> { อาหาร: 5 }
+  function parseRules(text) {
+    const rules = {}, bad = [];
+    String(text || '').split(/[\n,]+/).forEach(function (line) {
+      const s = line.trim();
+      if (!s) return;
+      const m = /^(.+?)\s*=\s*(\d+(?:\.\d+)?)\s*%?$/.exec(s);
+      if (m && +m[2] <= 100) rules[m[1].trim()] = +m[2]; else bad.push(s);
+    });
+    return { rules: rules, bad: bad };
+  }
+  function rateFor(card, category) {
+    const r = card.rules && card.rules[category];
+    return typeof r === 'number' ? r : (+card.defaultRate || 0);
+  }
+  function bestCards(cards, category) {
+    return cards.map(function (c) { return { card: c, rate: rateFor(c, category) }; })
+      .sort(function (a, b) { return b.rate - a.rate; });
+  }
+  function rewards(txs, cards) {
+    const byId = {};
+    cards.forEach(function (c) { byId[c.id] = c; });
+    let total = 0;
+    txs.forEach(function (t) {
+      const c = t.cardId && byId[t.cardId];
+      if (c) total += (+t.amount || 0) * rateFor(c, t.category) / 100;
+    });
+    return Math.round(total * 100) / 100;
+  }
+
+  // ---------- AI slip reading ----------
+  function buildSlipPrompt(cats) {
+    return 'This is a Thai bank transfer or payment slip (for example from Krungthai NEXT or another bank app). ' +
+      'Return ONLY a JSON object, no other text: ' +
+      '{"amount": number in THB, "merchant": "recipient or shop name", ' +
+      '"date": "YYYY-MM-DD in the Gregorian calendar (subtract 543 if the slip shows a Buddhist Era year) or null", ' +
+      '"category": one of ' + JSON.stringify(cats) + '}. ' +
+      'Do not include account numbers or any personal identifiers. ' +
+      'If this is not a slip or the amount is unreadable, return {"amount": null}.';
+  }
+  function extractJson(text) {
+    const m = /\{[\s\S]*\}/.exec(String(text || ''));
+    if (!m) return null;
+    try { return JSON.parse(m[0]); } catch (e) { return null; }
+  }
+
   const api = { fmtYMD: fmtYMD, parseYMD: parseYMD, periodFor: periodFor, inPeriod: inPeriod,
-    safeToSpend: safeToSpend, byCategory: byCategory, cleanExtraction: cleanExtraction, sum: sum };
+    safeToSpend: safeToSpend, byCategory: byCategory, cleanExtraction: cleanExtraction, sum: sum,
+    nextDue: nextDue, currentDue: currentDue, upcoming: upcoming, markPaid: markPaid,
+    parseRules: parseRules, rateFor: rateFor, bestCards: bestCards, rewards: rewards,
+    buildSlipPrompt: buildSlipPrompt, extractJson: extractJson };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;
 })(typeof window !== 'undefined' ? window : globalThis);

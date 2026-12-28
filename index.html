@@ -8,7 +8,7 @@
 <link rel="icon" href="icon-192.png">
 <title>Spend</title>
 <style>
-:root{--bg:#0f1f1a;--card:#17302a;--ink:#eaf5ef;--mute:#8fb0a3;--acc:#4ade80;--bad:#f87171;--line:#244339}
+:root{--bg:#0f1f1a;--card:#17302a;--ink:#eaf5ef;--mute:#8fb0a3;--acc:#4ade80;--bad:#f87171;--warn:#fbbf24;--line:#244339}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,"Noto Sans Thai",sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 main{max-width:520px;margin:0 auto;padding:16px}
@@ -17,22 +17,28 @@ main{max-width:520px;margin:0 auto;padding:16px}
 .big{font-size:44px;font-weight:700;letter-spacing:-1px}
 .big.over{color:var(--bad)}
 .row{display:flex;gap:8px}
-button,select,input{font:inherit;color:var(--ink)}
+button,select,input,textarea{font:inherit;color:var(--ink)}
 button{border:0;border-radius:12px;padding:12px 14px;background:var(--line);cursor:pointer}
 button.primary{background:var(--acc);color:#06210f;font-weight:600}
 button.danger{background:#7f1d1d}
+button.small{padding:6px 12px;font-size:14px}
 .row button{flex:1}
-input,select{width:100%;background:#0f1f1a;border:1px solid var(--line);border-radius:10px;padding:10px;margin:4px 0 10px}
+input,select,textarea{width:100%;background:#0f1f1a;border:1px solid var(--line);border-radius:10px;padding:10px;margin:4px 0 10px}
 label{font-size:13px;color:var(--mute)}
 .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:4px 0 10px}
 .bar>i{display:block;height:100%;background:var(--acc)}
-.tx{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.tx{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
 .tx:first-child{border-top:0}
-dialog{width:min(92vw,480px);border:0;border-radius:16px;background:var(--card);color:var(--ink);padding:16px}
+.due{color:var(--warn)}
+.due.late{color:var(--bad)}
+dialog{width:min(92vw,480px);max-height:92vh;overflow:auto;border:0;border-radius:16px;background:var(--card);color:var(--ink);padding:16px}
 dialog::backdrop{background:#000a}
 #slipPrev{max-width:100%;max-height:160px;border-radius:8px;margin-bottom:8px}
 details summary{cursor:pointer;padding:4px 0}
 h3{margin:0 0 8px;font-size:15px;color:var(--mute);font-weight:600}
+.hint{color:var(--acc);font-size:14px;margin:-4px 0 10px}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.head h3{margin:0}
 </style>
 </head>
 <body>
@@ -43,6 +49,8 @@ h3{margin:0 0 8px;font-size:15px;color:var(--mute);font-weight:600}
     <div class="mute" id="sub"></div>
   </div>
 
+  <div class="card" id="dueCard" hidden><h3>ใกล้ครบกำหนด</h3><div id="dueList"></div></div>
+
   <div class="row" style="margin-bottom:12px">
     <button class="primary" id="addBtn">+ บันทึก</button>
     <button id="slipBtn">📷 สลิป</button>
@@ -50,18 +58,30 @@ h3{margin:0 0 8px;font-size:15px;color:var(--mute);font-weight:600}
   </div>
 
   <div class="card" id="catCard" hidden><h3>แยกตามหมวด (รอบนี้)</h3><div id="cats"></div></div>
-  <div class="card"><h3>รายการรอบนี้</h3><div id="list"></div></div>
+  <div class="card"><h3>รายการรอบนี้</h3><div id="list"></div><div class="mute" id="rewardLine"></div></div>
+
+  <div class="card">
+    <div class="head"><h3>บิลและงวดผ่อน</h3><button class="small" id="billAdd">+ เพิ่ม</button></div>
+    <div id="billList"></div>
+  </div>
+  <div class="card">
+    <div class="head"><h3>บัตรเครดิต</h3><button class="small" id="cardAdd">+ เพิ่ม</button></div>
+    <div id="cardList"></div>
+  </div>
 
   <div class="card">
     <details id="settings">
       <summary>ตั้งค่า</summary>
       <label>งบต่อรอบเงินเดือน (บาท)</label><input id="sBudget" type="number" inputmode="decimal" min="0">
-      <label>ค่าใช้จ่ายประจำที่หักล่วงหน้า (บาท)</label><input id="sFixed" type="number" inputmode="decimal" min="0">
+      <label>ค่าใช้จ่ายประจำที่หักล่วงหน้า (บาท) — กรอกเอง ไม่ได้ดึงจากรายการบิลด้านบน</label><input id="sFixed" type="number" inputmode="decimal" min="0">
       <label>วันเงินเดือนออก (1-31)</label><input id="sPayday" type="number" inputmode="numeric" min="1" max="31">
-      <label>URL ของ proxy อ่านสลิป (เว้นว่างได้ = กรอกเอง)</label><input id="sProxy" type="url" placeholder="https://....workers.dev">
+      <h3 style="margin-top:8px">AI อ่านสลิป (เลือกอย่างใดอย่างหนึ่ง เว้นว่าง = กรอกเอง)</h3>
+      <label>Anthropic API key (เก็บในเครื่องนี้ เรียก API ตรง ไม่ต้องมี Worker)</label><input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-...">
+      <label>โมเดล (เว้นว่าง = claude-haiku-5-5)</label><input id="sModel" type="text" placeholder="claude-haiku-5-5">
+      <label>หรือ URL ของ proxy</label><input id="sProxy" type="url" placeholder="https://....workers.dev">
       <label>APP_TOKEN ของ proxy</label><input id="sToken" type="password" autocomplete="off">
       <div class="row"><button class="primary" id="sSave">บันทึกตั้งค่า</button><button id="exportBtn">ส่งออก CSV</button></div>
-      <p class="mute">ข้อมูลเก็บในเครื่องนี้เท่านั้น ถ้าล้างข้อมูลเบราว์เซอร์ ข้อมูลหาย ควรส่งออก CSV สำรองเป็นระยะ</p>
+      <p class="mute">ข้อมูลเก็บในเครื่องนี้เท่านั้น ล้างข้อมูลเบราว์เซอร์แล้วหาย ควรส่งออก CSV สำรองเป็นระยะ · ตอนให้ AI อ่าน รูปสลิปทั้งใบจะถูกส่งไป Anthropic</p>
     </details>
   </div>
 </main>
@@ -73,11 +93,43 @@ h3{margin:0 0 8px;font-size:15px;color:var(--mute);font-weight:600}
     <label>ยอด (บาท)</label><input id="fAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required>
     <label>ร้าน/ผู้รับ</label><input id="fMerchant" type="text" maxlength="80">
     <label>หมวด</label><select id="fCat"></select>
+    <label>บัตรที่ใช้จ่าย</label><select id="fCard"></select>
+    <div class="hint" id="fHint" hidden></div>
     <label>วันที่</label><input id="fDate" type="date" required>
     <label>โน้ต</label><input id="fNote" type="text" maxlength="120">
     <div class="row">
       <button type="button" id="fCancel">ยกเลิก</button>
       <button type="button" class="danger" id="fDelete" hidden>ลบ</button>
+      <button type="submit" class="primary">บันทึก</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="billDlg">
+  <form id="billForm" method="dialog">
+    <label>ชื่อ (เช่น ค่าไฟ, ผ่อนมือถือ)</label><input id="bName" type="text" maxlength="60" required>
+    <label>ยอดต่องวด (บาท)</label><input id="bAmount" type="number" inputmode="decimal" step="0.01" min="0" required>
+    <label>ครบกำหนดทุกวันที่ (1-31)</label><input id="bDay" type="number" inputmode="numeric" min="1" max="31" required>
+    <label>เหลืออีกกี่งวด (เว้นว่าง = ไม่จำกัด)</label><input id="bRemain" type="number" inputmode="numeric" min="1">
+    <div class="row">
+      <button type="button" id="bCancel">ยกเลิก</button>
+      <button type="button" class="danger" id="bDelete" hidden>ลบ</button>
+      <button type="submit" class="primary">บันทึก</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cardDlg">
+  <form id="cardForm" method="dialog">
+    <label>ชื่อบัตร</label><input id="cName" type="text" maxlength="40" required>
+    <label>ครบกำหนดชำระทุกวันที่ (1-31)</label><input id="cDay" type="number" inputmode="numeric" min="1" max="31" required>
+    <label>อัตราคืนพื้นฐาน (%)</label><input id="cRate" type="number" inputmode="decimal" step="0.1" min="0" max="100" value="0">
+    <label>อัตราพิเศษตามหมวด (บรรทัดละหมวด เช่น อาหาร=5)</label>
+    <textarea id="cRules" rows="4" placeholder="อาหาร=5&#10;เดินทาง=2"></textarea>
+    <div class="mute" id="cStatus" style="margin-bottom:8px"></div>
+    <div class="row">
+      <button type="button" id="cCancel">ยกเลิก</button>
+      <button type="button" class="danger" id="cDelete" hidden>ลบ</button>
       <button type="submit" class="primary">บันทึก</button>
     </div>
   </form>

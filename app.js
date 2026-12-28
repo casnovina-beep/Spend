@@ -1,49 +1,57 @@
 'use strict';
 const L = window.Logic;
 const CATS = ['อาหาร', 'เดินทาง', 'ช้อปปิ้ง', 'บิลและบริการ', 'สุขภาพ', 'บันเทิง', 'อื่นๆ'];
+const DUE_WINDOW_DAYS = 7;
+const DEFAULT_MODEL = 'claude-haiku-5-5';
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => Math.round(n).toLocaleString('th-TH');
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ---------- settings (localStorage) ----------
 const SKEY = 'spend-settings-v1';
-const DEFAULTS = { budget: 0, fixedBills: 0, payday: 25, proxyUrl: '', token: '' }; // budget 0 = "not set yet"
+const DEFAULTS = { budget: 0, fixedBills: 0, payday: 25, proxyUrl: '', token: '', apiKey: '', model: '' };
 function loadSettings() {
   try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(SKEY) || '{}')); }
   catch (e) { return Object.assign({}, DEFAULTS); }
 }
 let S = loadSettings();
 
-// ---------- storage (IndexedDB) ----------
+// ---------- storage (IndexedDB v2: tx, bills, cards) ----------
+const STORES = ['tx', 'bills', 'cards'];
 let dbp;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('spend-db', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('tx', { keyPath: 'id' });
+    const r = indexedDB.open('spend-db', 2);
+    r.onupgradeneeded = () => STORES.forEach((n) => {
+      if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' });
+    });
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
   return dbp;
 }
-async function store(mode, fn) {
+async function store(name, mode, fn) {
   const d = await db();
   return new Promise((res, rej) => {
-    const t = d.transaction('tx', mode);
-    const req = fn(t.objectStore('tx'));
+    const t = d.transaction(name, mode);
+    const req = fn(t.objectStore(name));
     t.oncomplete = () => res(req && req.result);
     t.onerror = () => rej(t.error);
   });
 }
-const dbAll = () => store('readonly', (s) => s.getAll());
-const dbPut = (tx) => store('readwrite', (s) => s.put(tx));
-const dbDel = (id) => store('readwrite', (s) => s.delete(id));
+const dbAll = (n) => store(n, 'readonly', (s) => s.getAll());
+const dbPut = (n, o) => store(n, 'readwrite', (s) => s.put(o));
+const dbDel = (n, id) => store(n, 'readwrite', (s) => s.delete(id));
 
 // ---------- render ----------
 async function render() {
-  const all = await dbAll();
+  const [all, bills, cards] = await Promise.all([dbAll('tx'), dbAll('bills'), dbAll('cards')]);
   const now = new Date();
   const p = L.periodFor(now, S.payday);
   const txs = L.inPeriod(all, p).sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
 
+  // safe-to-spend
   const today = $('#today');
   if (S.budget > 0) {
     const r = L.safeToSpend({ txs: all, now: now, budget: S.budget, fixedBills: S.fixedBills, payday: S.payday });
@@ -56,58 +64,121 @@ async function render() {
     $('#sub').textContent = 'ตั้งงบในเมนูตั้งค่าก่อน แล้วตัวเลขนี้จะขึ้น';
   }
 
+  renderDue(bills, cards, now);
+
+  // categories
   const cats = L.byCategory(txs);
   $('#catCard').hidden = cats.length === 0;
   const catsEl = $('#cats');
   catsEl.replaceChildren();
   const max = cats.length ? cats[0].total : 1;
   cats.forEach((c) => {
-    const row = document.createElement('div');
-    const head = document.createElement('div');
-    head.className = 'tx';
-    head.style.cursor = 'default';
-    head.style.border = '0';
-    head.style.padding = '0';
-    const a = document.createElement('span'); a.textContent = c.category;
-    const b = document.createElement('span'); b.textContent = '฿' + fmt(c.total);
-    head.append(a, b);
-    const bar = document.createElement('div'); bar.className = 'bar';
-    const i = document.createElement('i'); i.style.width = Math.round((c.total / max) * 100) + '%';
-    bar.append(i);
+    const row = el('div');
+    const head = el('div'); head.className = 'tx'; head.style.cssText = 'cursor:default;border:0;padding:0';
+    head.append(el('span', c.category), el('span', '฿' + fmt(c.total)));
+    const bar = el('div', null, 'bar'); const i = el('i'); i.style.width = Math.round((c.total / max) * 100) + '%'; bar.append(i);
     row.append(head, bar);
     catsEl.append(row);
   });
 
+  // transactions
+  const cardName = {}; cards.forEach((c) => { cardName[c.id] = c.name; });
   const list = $('#list');
   list.replaceChildren();
-  if (!txs.length) { list.textContent = 'ยังไม่มีรายการในรอบนี้'; list.className = 'mute'; }
-  else list.className = '';
+  if (!txs.length) list.append(el('div', 'ยังไม่มีรายการในรอบนี้', 'mute'));
   txs.forEach((t) => {
-    const row = document.createElement('div');
-    row.className = 'tx';
-    const left = document.createElement('div');
-    const name = document.createElement('div'); name.textContent = t.merchant || t.category;
-    const meta = document.createElement('div'); meta.className = 'mute'; meta.textContent = t.category + ' · ' + t.date;
-    left.append(name, meta);
-    const amt = document.createElement('div'); amt.textContent = '฿' + fmt(t.amount);
-    row.append(left, amt);
+    const row = el('div', null, 'tx');
+    const left = el('div');
+    left.append(el('div', t.merchant || t.category),
+      el('div', t.category + ' · ' + t.date + (t.cardId && cardName[t.cardId] ? ' · ' + cardName[t.cardId] : ''), 'mute'));
+    row.append(left, el('div', '฿' + fmt(t.amount)));
     row.addEventListener('click', () => openForm(t));
     list.append(row);
   });
+  const rw = L.rewards(txs, cards);
+  $('#rewardLine').textContent = rw > 0 ? 'คืนเงิน/แต้มโดยประมาณรอบนี้ ≈ ฿' + rw.toLocaleString('th-TH', { maximumFractionDigits: 2 }) + ' (คำนวณจากอัตราที่ตั้งเอง ไม่ใช่ยอดจริงจากธนาคาร)' : '';
+
+  // bills list
+  const billList = $('#billList'); billList.replaceChildren();
+  const activeBills = bills.filter((b) => b.active !== false);
+  if (!activeBills.length) billList.append(el('div', 'ยังไม่มีบิลหรืองวดผ่อน', 'mute'));
+  activeBills.sort((a, b) => a.day - b.day).forEach((b) => {
+    const row = el('div', null, 'tx');
+    const left = el('div');
+    left.append(el('div', b.name),
+      el('div', 'ทุกวันที่ ' + b.day + (typeof b.remaining === 'number' ? ' · เหลือ ' + b.remaining + ' งวด' : ''), 'mute'));
+    row.append(left, el('div', '฿' + fmt(b.amount)));
+    row.addEventListener('click', () => openBill(b));
+    billList.append(row);
+  });
+
+  // cards list
+  const cardList = $('#cardList'); cardList.replaceChildren();
+  if (!cards.length) cardList.append(el('div', 'ยังไม่มีบัตร เพิ่มบัตรเพื่อให้แอปแนะนำว่าควรรูดใบไหน', 'mute'));
+  cards.forEach((c) => {
+    const row = el('div', null, 'tx');
+    const left = el('div');
+    const nRules = Object.keys(c.rules || {}).length;
+    left.append(el('div', c.name), el('div', 'ครบกำหนดวันที่ ' + c.day + ' · คืน ' + (c.defaultRate || 0) + '%' + (nRules ? ' + ' + nRules + ' หมวดพิเศษ' : ''), 'mute'));
+    row.append(left);
+    row.addEventListener('click', () => openCard(c));
+    cardList.append(row);
+  });
 }
 
-// ---------- form ----------
+function renderDue(bills, cards, now) {
+  const items = bills.map((b) => Object.assign({ kind: 'bills', label: b.name, amount: b.amount }, { item: b }))
+    .concat(cards.map((c) => ({ kind: 'cards', label: 'บัตร ' + c.name, amount: null, item: c })));
+  const rows = L.upcoming(items.map((x) => Object.assign({}, x.item, { _x: x })), now, DUE_WINDOW_DAYS);
+  $('#dueCard').hidden = rows.length === 0;
+  const box = $('#dueList'); box.replaceChildren();
+  rows.forEach((r) => {
+    const x = r.item._x;
+    const row = el('div', null, 'tx'); row.style.cursor = 'default';
+    const left = el('div');
+    const when = r.daysUntil < 0 ? 'เลยกำหนด ' + (-r.daysUntil) + ' วัน' : r.daysUntil === 0 ? 'วันนี้' : 'อีก ' + r.daysUntil + ' วัน';
+    left.append(el('div', x.label + (x.amount != null ? ' ฿' + fmt(x.amount) : '')),
+      el('div', when + ' (' + L.fmtYMD(r.due) + ')', 'due' + (r.daysUntil < 0 ? ' late' : '')));
+    const btn = el('button', 'จ่ายแล้ว', 'small');
+    btn.addEventListener('click', async () => {
+      await dbPut(x.kind, L.markPaid(x.item, new Date()));
+      render();
+    });
+    row.append(left, btn);
+    box.append(row);
+  });
+}
+
+// ---------- transaction form ----------
 const dlg = $('#dlg');
 let editing = null;   // tx being edited, or null for new
 let source = 'manual';
+let cardTouched = false;
+let cardsCache = [];
 
-$('#fCat').replaceChildren(...CATS.map((c) => { const o = document.createElement('option'); o.value = c; o.textContent = c; return o; }));
-
+$('#fCat').replaceChildren(...CATS.map((c) => { const o = el('option', c); o.value = c; return o; }));
 function setStatus(msg) { $('#status').textContent = msg || ''; }
 
-function openForm(tx) {
+function fillCardSelect(selected) {
+  const sel = $('#fCard');
+  sel.replaceChildren(...[{ id: '', name: 'ไม่ระบุ / เงินสด / โอน' }].concat(cardsCache).map((c) => { const o = el('option', c.name); o.value = c.id; return o; }));
+  sel.value = selected || '';
+}
+function updateHint() {
+  const hint = $('#fHint');
+  const ranked = L.bestCards(cardsCache, $('#fCat').value);
+  if (!ranked.length || ranked[0].rate <= 0) { hint.hidden = true; return; }
+  hint.hidden = false;
+  hint.textContent = 'แนะนำบัตร: ' + ranked[0].card.name + ' (คืน ' + ranked[0].rate + '%)';
+  if (!editing && !cardTouched) $('#fCard').value = ranked[0].card.id;
+}
+
+async function openForm(tx) {
+  cardsCache = await dbAll('cards');
   editing = tx;
+  cardTouched = !!tx;
   source = tx ? tx.source : 'manual';
+  fillCardSelect(tx ? tx.cardId : '');
   $('#fAmount').value = tx ? tx.amount : '';
   $('#fMerchant').value = tx ? tx.merchant : '';
   $('#fCat').value = tx ? tx.category : CATS[0];
@@ -116,27 +187,99 @@ function openForm(tx) {
   $('#fDelete').hidden = !tx;
   $('#slipPrev').hidden = true;
   setStatus('');
-  dlg.showModal();
+  updateHint();
+  if (!dlg.open) dlg.showModal();
 }
 
 $('#addBtn').addEventListener('click', () => openForm(null));
 $('#fCancel').addEventListener('click', () => dlg.close());
+$('#fCat').addEventListener('change', updateHint);
+$('#fCard').addEventListener('change', () => { cardTouched = true; });
 $('#fDelete').addEventListener('click', async () => {
-  if (editing && confirm('ลบรายการนี้?')) { await dbDel(editing.id); dlg.close(); render(); }
+  if (editing && confirm('ลบรายการนี้?')) { await dbDel('tx', editing.id); dlg.close(); render(); }
 });
 $('#form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const amount = Math.round(parseFloat($('#fAmount').value) * 100) / 100;
   const date = $('#fDate').value;
   if (!(amount > 0) || !L.parseYMD(date)) { setStatus('ยอดหรือวันที่ไม่ถูกต้อง'); return; }
-  const tx = {
-    id: editing ? editing.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+  await dbPut('tx', {
+    id: editing ? editing.id : newId(),
     amount: amount, date: date,
     merchant: $('#fMerchant').value.trim(), category: $('#fCat').value,
-    note: $('#fNote').value.trim(), source: source,
-  };
-  await dbPut(tx);
+    cardId: $('#fCard').value, note: $('#fNote').value.trim(), source: source,
+  });
   dlg.close();
+  render();
+});
+
+// ---------- bills ----------
+const billDlg = $('#billDlg');
+let editingBill = null;
+function openBill(b) {
+  editingBill = b;
+  $('#bName').value = b ? b.name : '';
+  $('#bAmount').value = b ? b.amount : '';
+  $('#bDay').value = b ? b.day : '';
+  $('#bRemain').value = b && typeof b.remaining === 'number' ? b.remaining : '';
+  $('#bDelete').hidden = !b;
+  billDlg.showModal();
+}
+$('#billAdd').addEventListener('click', () => openBill(null));
+$('#bCancel').addEventListener('click', () => billDlg.close());
+$('#bDelete').addEventListener('click', async () => {
+  if (editingBill && confirm('ลบ "' + editingBill.name + '"?')) { await dbDel('bills', editingBill.id); billDlg.close(); render(); }
+});
+$('#billForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const day = parseInt($('#bDay').value, 10);
+  if (!(day >= 1 && day <= 31)) return;
+  const remain = parseInt($('#bRemain').value, 10);
+  const b = Object.assign({}, editingBill || { id: newId(), since: L.fmtYMD(new Date()) }, {
+    name: $('#bName').value.trim(), amount: Math.max(0, parseFloat($('#bAmount').value) || 0), day: day, active: true,
+  });
+  if (remain >= 1) b.remaining = remain; else delete b.remaining;
+  await dbPut('bills', b);
+  billDlg.close();
+  render();
+});
+
+// ---------- cards ----------
+const cardDlg = $('#cardDlg');
+let editingCard = null;
+function rulesToText(rules) { return Object.keys(rules || {}).map((k) => k + '=' + rules[k]).join('\n'); }
+function openCard(c) {
+  editingCard = c;
+  $('#cName').value = c ? c.name : '';
+  $('#cDay').value = c ? c.day : '';
+  $('#cRate').value = c ? c.defaultRate : 0;
+  $('#cRules').value = c ? rulesToText(c.rules) : '';
+  $('#cStatus').textContent = 'หมวดที่ใช้ได้: ' + CATS.join(', ');
+  $('#cDelete').hidden = !c;
+  cardDlg.showModal();
+}
+$('#cardAdd').addEventListener('click', () => openCard(null));
+$('#cCancel').addEventListener('click', () => cardDlg.close());
+$('#cDelete').addEventListener('click', async () => {
+  if (editingCard && confirm('ลบบัตร "' + editingCard.name + '"? (รายการเก่ายังอยู่ แต่จะไม่ผูกกับบัตรนี้)')) {
+    await dbDel('cards', editingCard.id); cardDlg.close(); render();
+  }
+});
+$('#cardForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const day = parseInt($('#cDay').value, 10);
+  if (!(day >= 1 && day <= 31)) return;
+  const parsed = L.parseRules($('#cRules').value);
+  const unknown = Object.keys(parsed.rules).filter((k) => CATS.indexOf(k) < 0);
+  if (parsed.bad.length || unknown.length) {
+    $('#cStatus').textContent = 'แก้ก่อนบันทึก: ' + parsed.bad.concat(unknown.map((k) => k + ' (ไม่มีหมวดนี้)')).join(' | ');
+    return;
+  }
+  await dbPut('cards', Object.assign({}, editingCard || { id: newId() }, {
+    name: $('#cName').value.trim(), day: day,
+    defaultRate: Math.min(100, Math.max(0, parseFloat($('#cRate').value) || 0)), rules: parsed.rules,
+  }));
+  cardDlg.close();
   render();
 });
 
@@ -159,27 +302,52 @@ async function toJpegB64(file, max) {
   return blobToB64(blob);
 }
 
+// Returns the raw object the AI produced. Direct API if a key is set, else the proxy.
+async function askAI(image) {
+  if (S.apiKey) {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', 'x-api-key': S.apiKey, 'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({
+        model: S.model || DEFAULT_MODEL, max_tokens: 300,
+        messages: [{ role: 'user', content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
+          { type: 'text', text: L.buildSlipPrompt(CATS) },
+        ] }],
+      }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    return L.extractJson(data.content && data.content[0] && data.content[0].text);
+  }
+  const res = await fetch(S.proxyUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-app-token': S.token },
+    body: JSON.stringify({ image: image, media_type: 'image/jpeg', categories: CATS }),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
 async function handleSlip(file) {
-  openForm(null);
+  await openForm(null);
   source = 'slip';
   const prev = $('#slipPrev');
   prev.src = URL.createObjectURL(file);
   prev.hidden = false;
-  if (!S.proxyUrl) { setStatus('ยังไม่ได้ตั้ง proxy — กรอกเองจากรูปด้านบน'); return; }
+  if (!S.apiKey && !S.proxyUrl) { setStatus('ยังไม่ได้ตั้ง API key — กรอกเองจากรูปด้านบน'); return; }
   setStatus('กำลังอ่านสลิป…');
   try {
-    const res = await fetch(S.proxyUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-app-token': S.token },
-      body: JSON.stringify({ image: await toJpegB64(file, 1280), media_type: 'image/jpeg', categories: CATS }),
-    });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const d = L.cleanExtraction(await res.json(), CATS, new Date());
+    const d = L.cleanExtraction(await askAI(await toJpegB64(file, 1280)), CATS, new Date());
     if (d.amount == null) { setStatus('อ่านยอดไม่ได้ — กรอกเอง'); return; }
     $('#fAmount').value = d.amount;
     $('#fMerchant').value = d.merchant;
     $('#fCat').value = d.category;
     if (d.date) $('#fDate').value = d.date;
+    updateHint();
     setStatus('AI อ่านให้แล้ว — ตรวจยอด/วันที่ก่อนกดบันทึก');
   } catch (err) {
     setStatus('อ่านไม่สำเร็จ (' + err.message + ') — กรอกเอง');
@@ -211,15 +379,18 @@ function fillSettings() {
   $('#sBudget').value = S.budget || '';
   $('#sFixed').value = S.fixedBills || '';
   $('#sPayday').value = S.payday;
+  $('#sKey').value = S.apiKey;
+  $('#sModel').value = S.model;
   $('#sProxy').value = S.proxyUrl;
   $('#sToken').value = S.token;
 }
 $('#sSave').addEventListener('click', () => {
-  const payday = Math.min(31, Math.max(1, parseInt($('#sPayday').value, 10) || 25));
   S = {
     budget: Math.max(0, parseFloat($('#sBudget').value) || 0),
     fixedBills: Math.max(0, parseFloat($('#sFixed').value) || 0),
-    payday: payday,
+    payday: Math.min(31, Math.max(1, parseInt($('#sPayday').value, 10) || 25)),
+    apiKey: $('#sKey').value.trim(),
+    model: $('#sModel').value.trim(),
     proxyUrl: $('#sProxy').value.trim(),
     token: $('#sToken').value,
   };
@@ -229,10 +400,11 @@ $('#sSave').addEventListener('click', () => {
 });
 
 $('#exportBtn').addEventListener('click', async () => {
-  const all = (await dbAll()).sort((a, b) => a.date.localeCompare(b.date));
+  const all = (await dbAll('tx')).sort((a, b) => a.date.localeCompare(b.date));
+  const cards = {}; (await dbAll('cards')).forEach((c) => { cards[c.id] = c.name; });
   const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-  const csv = '\ufeff' + ['date,amount,category,merchant,note,source']
-    .concat(all.map((t) => [t.date, t.amount, t.category, t.merchant, t.note, t.source].map(q).join(','))).join('\n');
+  const csv = '\ufeff' + ['date,amount,category,merchant,card,note,source']
+    .concat(all.map((t) => [t.date, t.amount, t.category, t.merchant, cards[t.cardId] || '', t.note, t.source].map(q).join(','))).join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   a.download = 'spend-' + L.fmtYMD(new Date()) + '.csv';

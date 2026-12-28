@@ -68,4 +68,79 @@ t('byCategory sorts descending', () => {
   assert.deepStrictEqual(r, [{ category: 'b', total: 5 }, { category: 'a', total: 3 }]);
 });
 
+// ---------- bills / installments ----------
+const D = (y, m, d, h) => new Date(y, m - 1, d, h || 12);
+t('nextDue: clamps day 31 in February and rolls to next month', () => {
+  assert.strictEqual(ymd(L.nextDue(D(2027, 2, 10), 31)), '2027-02-28');
+  assert.strictEqual(ymd(L.nextDue(D(2026, 12, 26), 25)), '2027-01-25');
+  assert.strictEqual(ymd(L.nextDue(D(2026, 12, 25), 25)), '2026-12-25'); // today counts
+});
+t('currentDue: upcoming bill, 4 days away', () => {
+  const c = L.currentDue({ day: 25, since: '2026-01-01' }, D(2026, 12, 21));
+  assert.strictEqual(ymd(c.due), '2026-12-25');
+  assert.strictEqual(c.daysUntil, 4);
+});
+t('markPaid moves to next month; unpaid-and-late shows overdue until paid', () => {
+  const bill = { day: 25, since: '2026-01-01' };
+  const paid = L.markPaid(bill, D(2026, 12, 21));
+  assert.strictEqual(paid.paidFor, '2026-12-25');
+  assert.strictEqual(ymd(L.currentDue(paid, D(2026, 12, 22)).due), '2027-01-25');
+  const late = L.currentDue(bill, D(2026, 12, 28));           // 3 days after the 25th, never paid
+  assert.strictEqual(late.daysUntil, -3);
+  const paidLate = L.markPaid(bill, D(2026, 12, 28));          // pays the overdue one, not next month's
+  assert.strictEqual(paidLate.paidFor, '2026-12-25');
+  assert.strictEqual(L.currentDue(paidLate, D(2026, 12, 28)).daysUntil, 28);
+});
+t('currentDue: bill created after this month\'s due date is not shown overdue', () => {
+  const c = L.currentDue({ day: 5, since: '2026-12-20' }, D(2026, 12, 21));
+  assert.strictEqual(ymd(c.due), '2027-01-05');
+});
+t('overdue older than 10 days is dropped (rolls to next due)', () => {
+  const c = L.currentDue({ day: 5, since: '2026-01-01' }, D(2026, 12, 21));
+  assert.strictEqual(ymd(c.due), '2027-01-05');
+});
+t('markPaid counts down installments and deactivates at 0', () => {
+  let b = { day: 10, remaining: 2, since: '2026-01-01' };
+  b = L.markPaid(b, D(2026, 12, 8));
+  assert.strictEqual(b.remaining, 1); assert.notStrictEqual(b.active, false);
+  b = L.markPaid(b, D(2027, 1, 8));
+  assert.strictEqual(b.remaining, 0); assert.strictEqual(b.active, false);
+  assert.strictEqual(L.upcoming([b], D(2027, 1, 9), 30).length, 0);
+});
+t('upcoming: window filter + sort order', () => {
+  const items = [{ id: 'a', day: 30, since: '2026-01-01' }, { id: 'b', day: 23, since: '2026-01-01' }, { id: 'c', day: 2, since: '2026-01-01' }];
+  const r = L.upcoming(items, D(2026, 12, 21), 10);
+  assert.deepStrictEqual(r.map((x) => x.item.id), ['b', 'a']); // c is 12 days away
+});
+
+// ---------- cards ----------
+t('parseRules: parses, accepts % and commas, reports bad lines', () => {
+  const r = L.parseRules('อาหาร=5\nเดินทาง = 2.5%, ช้อปปิ้ง=abc, x=150');
+  assert.deepStrictEqual(r.rules, { 'อาหาร': 5, 'เดินทาง': 2.5 });
+  assert.deepStrictEqual(r.bad, ['ช้อปปิ้ง=abc', 'x=150']);
+});
+t('bestCards: category rule beats default; sorted desc', () => {
+  const cards = [{ id: '1', name: 'A', defaultRate: 1, rules: { 'อาหาร': 5 } }, { id: '2', name: 'B', defaultRate: 2, rules: {} }];
+  const food = L.bestCards(cards, 'อาหาร');
+  assert.strictEqual(food[0].card.name, 'A'); assert.strictEqual(food[0].rate, 5);
+  const other = L.bestCards(cards, 'เดินทาง');
+  assert.strictEqual(other[0].card.name, 'B'); assert.strictEqual(other[0].rate, 2);
+});
+t('rewards: only counts txs with a card', () => {
+  const cards = [{ id: '1', defaultRate: 1, rules: { 'อาหาร': 5 } }];
+  const txs = [{ amount: 200, category: 'อาหาร', cardId: '1' }, { amount: 1000, category: 'อื่นๆ', cardId: '1' }, { amount: 999, category: 'อาหาร' }];
+  assert.strictEqual(L.rewards(txs, cards), 20); // 200*5% + 1000*1%
+});
+
+// ---------- AI helpers ----------
+t('extractJson: handles fenced / chatty replies and garbage', () => {
+  assert.deepStrictEqual(L.extractJson('```json\n{"amount": 85}\n```'), { amount: 85 });
+  assert.deepStrictEqual(L.extractJson('Sure! {"amount": 1, "merchant": "x"} done'), { amount: 1, merchant: 'x' });
+  assert.strictEqual(L.extractJson('no json here'), null);
+  assert.strictEqual(L.extractJson('{broken'), null);
+});
+t('buildSlipPrompt includes categories', () => {
+  assert.ok(L.buildSlipPrompt(['อาหาร', 'อื่นๆ']).includes('["อาหาร","อื่นๆ"]'));
+});
+
 console.log('\n' + n + ' tests passed');
