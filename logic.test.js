@@ -151,4 +151,39 @@ t('buildSlipPrompt includes categories', () => {
   assert.ok(L.buildSlipPrompt(['อาหาร', 'อื่นๆ']).includes('["อาหาร","อื่นๆ"]'));
 });
 
+// ---------- free OCR text parsing (inputs copied from real tesseract.js output on synthetic slips) ----------
+const NOW = new Date(2026, 11, 29, 12);
+const SLIP1 = 'โอนเงินสําเร็จ\n28 ธ.ค. 69 - 10:15 น.\nจํานวน\n1,250.00 บาท\nค่าธรรมเนียม 0.00 บาท\nจาก\nนาย ทดสอบ ระบบ\n2๐๐-%-%1234-%\nไปยัง\nร้านกาแฟ ดอยช้าง\nรหัสอ้างอิง 2026122810150001';
+const SLIP2 = 'โอนเงินสําเร็จ\n5 พ.ย. 2569 18:40\nจํานวน\nค่าธรรมเนียม 0.00 บาท\nจาก\nนาย ทดสอบ ระบบ\n2๐๐-%-%1234-%\nไปยัง\nนาย สมชาย ใจดี\nรหัสอ้างอิง 2026110518400002';
+const SLIP3 = 'โอนเงินสําเร็จ\n20 ธ.ุค. 69 07:32 น.\nจํานวน\n12,300.50 บาท\nคําธรรมเนียม 0.00 บาท\nจาก\nนาย ทดสอบ ระบบ\nว๐๐๕๓%-%1234-%\nไปยัง\nบริษัท ไฟฟ้า จํากัด\nรหัสอ้างอิง 2026122007320003';
+t('parseSlipText: slip1 (amount, BE 2-digit year, merchant on next line, food category)', () => {
+  assert.deepStrictEqual(L.parseSlipText(SLIP1, NOW), { amount: 1250, merchant: 'ร้านกาแฟ ดอยช้าง', date: '2026-12-28', category: 'อาหาร' });
+});
+t('parseSlipText: garbled month "ธ.ุค." still parses; fee line ignored; utility category', () => {
+  assert.deepStrictEqual(L.parseSlipText(SLIP3, NOW), { amount: 12300.5, merchant: 'บริษัท ไฟฟ้า จำกัด', date: '2026-12-20', category: 'บิลและบริการ' });
+});
+t('parseSlipText: missing amount stays null (never invents one from the 0.00 fee); 4-digit BE year; person -> อื่นๆ', () => {
+  const r = L.parseSlipText(SLIP2, NOW);
+  assert.strictEqual(r.amount, null);
+  assert.strictEqual(r.date, '2026-11-05');
+  assert.strictEqual(r.merchant, 'นาย สมชาย ใจดี');
+  assert.strictEqual(r.category, 'อื่นๆ');
+});
+t('parseSlipText: label and number on same line, English month, separators garbled by OCR', () => {
+  const r = L.parseSlipText('Transfer successful\nDec 28, 2026\nAmount 85.00 THB\nTo: Shopee\n', NOW);
+  assert.strictEqual(r.amount, 85); assert.strictEqual(r.merchant, 'Shopee'); assert.strictEqual(r.category, 'ช้อปปิ้ง');
+  assert.strictEqual(L.parseSlipText('28 Dec 2026\nจำนวน 1.250.00 บาท', NOW).amount, 1250);
+  assert.strictEqual(L.parseSlipText('จำนวน 12,300,50 บาท', NOW).amount, 12300.5);
+});
+t('parseSlipText: Thai digits, 2-digit year does not land in the future, garbage -> nulls', () => {
+  assert.strictEqual(L.parseSlipText('๒๘ ธ.ค. ๖๙\nจำนวน ๑๒๐.๐๐ บาท', NOW).amount, 120);
+  assert.strictEqual(L.parseSlipText('๒๘ ธ.ค. ๖๙', NOW).date, '2026-12-28');
+  const g = L.parseSlipText('asdf qwer\nnothing here', NOW);
+  assert.deepStrictEqual(g, { amount: null, merchant: '', date: null, category: 'อื่นๆ' });
+});
+t('parseSlipText: result passes through cleanExtraction unchanged for valid data', () => {
+  const r = L.cleanExtraction(L.parseSlipText(SLIP1, NOW), ['อาหาร', 'อื่นๆ'], NOW);
+  assert.deepStrictEqual(r, { amount: 1250, merchant: 'ร้านกาแฟ ดอยช้าง', date: '2026-12-28', category: 'อาหาร' });
+});
+
 console.log('\n' + n + ' tests passed');

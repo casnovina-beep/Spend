@@ -346,23 +346,80 @@ async function askAI(image) {
   return res.json();
 }
 
+// ---------- free on-device OCR (tesseract.js, files in ./vendor) ----------
+let tessLoading;
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!tessLoading) tessLoading = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'vendor/tesseract.min.js';
+    s.onload = () => res(window.Tesseract);
+    s.onerror = () => { tessLoading = null; rej(new Error('โหลดตัวอ่านสลิปไม่ได้')); };
+    document.head.append(s);
+  });
+  return tessLoading;
+}
+async function fileToCanvas(file, max) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // flatten transparency
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  return c;
+}
+// Returns { text, parsed }. Page-segmentation mode 3 first (mode 6, the library default, missed an amount
+// in testing); if no amount is found, one retry in sparse-text mode (11).
+async function ocrSlip(file, onStatus) {
+  const T = await loadTesseract();
+  const abs = (p) => new URL(p, document.baseURI).href;
+  onStatus('กำลังโหลดตัวอ่านสลิป (ครั้งแรกอาจช้า)…');
+  const worker = await T.createWorker('tha', 1, {
+    workerPath: abs('vendor/worker.min.js'), corePath: abs('vendor/core'), langPath: abs('vendor/lang'), gzip: true,
+  });
+  try {
+    const canvas = await fileToCanvas(file, 2200);
+    let text = '', parsed = null;
+    for (const psm of ['3', '11']) {
+      onStatus('กำลังอ่านสลิป…');
+      await worker.setParameters({ tessedit_pageseg_mode: psm });
+      text = (await worker.recognize(canvas)).data.text;
+      parsed = L.parseSlipText(text, new Date());
+      if (parsed.amount != null) break;
+    }
+    return { text: text, parsed: parsed };
+  } finally {
+    worker.terminate();
+  }
+}
+
 async function handleSlip(file) {
   await openForm(null);
   source = 'slip';
   const prev = $('#slipPrev');
   prev.src = URL.createObjectURL(file);
   prev.hidden = false;
-  if (!S.apiKey && !S.proxyUrl) { setStatus('ยังไม่ได้ตั้ง API key — กรอกเองจากรูปด้านบน'); return; }
-  setStatus('กำลังอ่านสลิป…');
+  $('#ocrBox').hidden = true;
+  const useAI = !!(S.apiKey || S.proxyUrl);
+  setStatus(useAI ? 'กำลังอ่านสลิปด้วย AI…' : 'กำลังอ่านสลิป…');
   try {
-    const d = L.cleanExtraction(await askAI(await toJpegB64(file, 1280)), CATS, new Date());
-    if (d.amount == null) { setStatus('อ่านยอดไม่ได้ — กรอกเอง'); return; }
+    let raw, label;
+    if (useAI) { raw = await askAI(await toJpegB64(file, 1280)); label = 'AI อ่านให้แล้ว'; }
+    else {
+      const r = await ocrSlip(file, setStatus);
+      raw = r.parsed; label = 'อ่านในเครื่องให้แล้ว (ฟรี)';
+      $('#ocrText').textContent = r.text.trim() || '(อ่านข้อความไม่ได้)';
+      $('#ocrBox').hidden = false;
+    }
+    const d = L.cleanExtraction(raw, CATS, new Date());
+    if (d.amount == null) { setStatus('อ่านยอดไม่ได้ — กรอกเอง (ดูข้อความที่อ่านได้ด้านล่าง)'); return; }
     $('#fAmount').value = d.amount;
     $('#fMerchant').value = d.merchant;
     $('#fCat').value = d.category;
     if (d.date) $('#fDate').value = d.date;
     updateHint();
-    setStatus('AI อ่านให้แล้ว — ตรวจยอด/วันที่ก่อนกดบันทึก');
+    setStatus(label + ' — ตรวจยอด/วันที่/ร้านให้ดีก่อนกดบันทึก' + (d.date ? '' : ' (อ่านวันที่ไม่ได้ ใช้วันนี้)'));
   } catch (err) {
     setStatus('อ่านไม่สำเร็จ (' + err.message + ') — กรอกเอง');
   }

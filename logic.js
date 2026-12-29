@@ -179,7 +179,118 @@
     try { return JSON.parse(m[0]); } catch (e) { return null; }
   }
 
-  const api = { fmtYMD: fmtYMD, parseYMD: parseYMD, periodFor: periodFor, inPeriod: inPeriod,
+  // ---------- free on-device OCR: turn raw slip text into {amount, merchant, date, category} ----------
+  const THAI_DIGITS = '๐๑๒๓๔๕๖๗๘๙';
+  function normThai(s) { // OCR writes sara am as nikhahit+sara aa; Thai digits -> ASCII
+    return String(s || '').replace(/\u0E4D\u0E32/g, '\u0E33')
+      .replace(/[๐-๙]/g, function (c) { return String(THAI_DIGITS.indexOf(c)); });
+  }
+  // For fuzzy month matching only: drop sara u/uu, tone marks and thanthakhat that OCR adds or loses.
+  function monthKey(s) { return normThai(s).replace(/[\u0E38\u0E39\u0E48-\u0E4C]/g, ''); }
+
+  const MONTHS_TH = [
+    ['ม.ค.', 'มกราคม'], ['ก.พ.', 'กุมภาพันธ์'], ['มี.ค.', 'มีนาคม'], ['เม.ย.', 'เมษายน'],
+    ['พ.ค.', 'พฤษภาคม'], ['มิ.ย.', 'มิถุนายน'], ['ก.ค.', 'กรกฎาคม'], ['ส.ค.', 'สิงหาคม'],
+    ['ก.ย.', 'กันยายน'], ['ต.ค.', 'ตุลาคม'], ['พ.ย.', 'พฤศจิกายน'], ['ธ.ค.', 'ธันวาคม']];
+  const MONTH_PATTERNS = (function () {
+    const out = [];
+    MONTHS_TH.forEach(function (names, i) {
+      names.forEach(function (n) { out.push({ key: monthKey(n), num: i + 1 }); });
+    });
+    ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].forEach(function (n, i) {
+      out.push({ key: n, num: i + 1, en: true });
+    });
+    return out.sort(function (a, b) { return b.key.length - a.key.length; });
+  })();
+
+  function parseSlipDate(text, now) {
+    const t = monthKey(text);
+    const lower = t.toLowerCase();
+    for (let i = 0; i < MONTH_PATTERNS.length; i++) {
+      const mp = MONTH_PATTERNS[i];
+      const src = mp.en ? lower : t;
+      const re = new RegExp('(\\d{1,2})\\s*' + mp.key.replace(/\./g, '\\.?') + (mp.en ? '[a-z]*\\.?,?' : '') + '\\s*(\\d{2,4})');
+      const m = re.exec(src);
+      if (!m) continue;
+      let y = +m[2];
+      const thisYear = now.getFullYear();
+      if (y < 100) { y += 1957; if (y > thisYear + 1) y -= 1957 - 2000; } // 69 -> BE 2569 -> 2026
+      else if (y > 2400) y -= 543;
+      const s = y + '-' + pad(mp.num) + '-' + pad(+m[1]);
+      if (parseYMD(s)) return s;
+    }
+    return null;
+  }
+
+  const AMOUNT_RE = /(\d{1,3}(?:[,.]\d{3})+|\d+)[.,](\d{2})(?!\d)/g;
+  function numbersIn(line) {
+    const out = []; let m; AMOUNT_RE.lastIndex = 0;
+    while ((m = AMOUNT_RE.exec(line))) out.push(parseFloat(m[1].replace(/[,.]/g, '') + '.' + m[2]));
+    return out.filter(function (v) { return v > 0 && v < 10000000; });
+  }
+  function parseSlipAmount(lines) {
+    const info = lines.map(function (l) {
+      const c = l.replace(/\s+/g, '');
+      return { nums: numbersIn(l), skip: /ธรรมเนียม|คงเหลือ|fee|balance/i.test(c), baht: /บาท|thb|baht/i.test(c), label: /จำนวน|amount/i.test(c) };
+    });
+    for (let i = 0; i < info.length; i++) if (!info[i].skip && info[i].baht && info[i].nums.length) return info[i].nums[0];
+    for (let i = 0; i < info.length; i++) {
+      if (!info[i].label) continue;
+      const cand = info[i].nums.length ? info[i] : info[i + 1];
+      if (cand && !cand.skip && cand.nums.length) return cand.nums[0];
+    }
+    let best = null;
+    info.forEach(function (x) { if (!x.skip) x.nums.forEach(function (v) { if (best == null || v > best) best = v; }); });
+    return best;
+  }
+
+  const ACCOUNT_LIKE = /^[\dxX*%\-\s๐-๙]+$/;
+  function parseSlipMerchant(lines) {
+    const re = /^\s*(ไปยัง|ผู้รับเงิน|ผู้รับ|ถึง|ร้านค้า|ชื่อร้านค้า|ชื่อร้าน|to|merchant|payee)\s*[:：]?\s*(.*)$/i;
+    for (let i = 0; i < lines.length; i++) {
+      const m = re.exec(lines[i]);
+      if (!m) continue;
+      let name = m[2].trim();
+      if (!name || ACCOUNT_LIKE.test(name)) {
+        name = '';
+        for (let j = i + 1; j < lines.length && j <= i + 2; j++) {
+          const l = lines[j].trim();
+          if (l && !ACCOUNT_LIKE.test(l)) { name = l; break; }
+        }
+      }
+      if (name) return name.slice(0, 80);
+    }
+    return '';
+  }
+
+  const CATEGORY_WORDS = [
+    ['อาหาร', ['อาหาร', 'กาแฟ', 'คาเฟ่', 'cafe', 'coffee', 'ข้าว', 'ก๋วยเตี๋ยว', 'ส้มตำ', 'หมูกระทะ', 'ชานม', 'เบเกอรี่', 'bakery', 'kfc', 'mcdonald', 'starbucks', 'pizza', 'ชาบู', 'ซูชิ']],
+    ['เดินทาง', ['grab', 'bolt', 'taxi', 'แท็กซี่', 'รถไฟ', 'bts', 'mrt', 'ปตท', 'ptt', 'shell', 'บางจาก', 'น้ำมัน', 'ทางด่วน', 'easy pass', 'airasia', 'nok air', 'ที่จอดรถ']],
+    ['ช้อปปิ้ง', ['shopee', 'lazada', '7-eleven', 'seven', 'เซเว่น', 'โลตัส', 'lotus', 'บิ๊กซี', 'big c', 'tops', 'makro', 'แมคโคร', 'ห้างสรรพสินค้า', 'central', 'เซ็นทรัล', 'ซูเปอร์มาร์เก็ต']],
+    ['บิลและบริการ', ['ไฟฟ้า', 'ประปา', 'การไฟฟ้า', 'ais', 'true', 'dtac', 'ทรู', 'อินเทอร์เน็ต', 'internet', 'ค่าน้ำ', 'ค่าไฟ', 'โทรศัพท์', 'ประกัน', 'insurance']],
+    ['สุขภาพ', ['โรงพยาบาล', 'คลินิก', 'ร้านขายยา', 'เภสัช', 'ฟิตเนส', 'fitness', 'ทันตก', 'ยา']],
+    ['บันเทิง', ['netflix', 'spotify', 'youtube', 'เกม', 'steam', 'โรงภาพยนตร์', 'major', 'sf cinema', 'disney', 'karaoke', 'คาราโอเกะ']]];
+  function guessCategory(merchant) {
+    const m = normThai(merchant).toLowerCase().replace(/\s+/g, ' ');
+    const compact = m.replace(/\s+/g, '');
+    for (let i = 0; i < CATEGORY_WORDS.length; i++) {
+      const words = CATEGORY_WORDS[i][1];
+      for (let j = 0; j < words.length; j++) {
+        const w = words[j].toLowerCase();
+        if (w.length <= 2 ? compact === w : (m.indexOf(w) >= 0 || compact.indexOf(w.replace(/\s+/g, '')) >= 0)) return CATEGORY_WORDS[i][0];
+      }
+    }
+    return 'อื่นๆ';
+  }
+
+  function parseSlipText(text, now) {
+    const clean = normThai(text);
+    const lines = clean.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    const merchant = parseSlipMerchant(lines);
+    return { amount: parseSlipAmount(lines), merchant: merchant, date: parseSlipDate(clean, now || new Date()), category: guessCategory(merchant) };
+  }
+
+  const api = { parseSlipText: parseSlipText, guessCategory: guessCategory, fmtYMD: fmtYMD, parseYMD: parseYMD, periodFor: periodFor, inPeriod: inPeriod,
     safeToSpend: safeToSpend, byCategory: byCategory, cleanExtraction: cleanExtraction, sum: sum,
     inMonth: inMonth, nextDue: nextDue, currentDue: currentDue, upcoming: upcoming, markPaid: markPaid,
     parseRules: parseRules, rateFor: rateFor, bestCards: bestCards, rewards: rewards,

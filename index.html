@@ -81,13 +81,13 @@ h3{margin:0 0 8px;font-size:15px;color:var(--mute);font-weight:600}
       <label>งบต่อรอบเงินเดือน (บาท)</label><input id="sBudget" type="number" inputmode="decimal" min="0">
       <label>ค่าใช้จ่ายประจำที่หักล่วงหน้า (บาท) — กรอกเอง ไม่ได้ดึงจากรายการบิลด้านบน</label><input id="sFixed" type="number" inputmode="decimal" min="0">
       <label>วันเงินเดือนออก (1-31)</label><input id="sPayday" type="number" inputmode="numeric" min="1" max="31">
-      <h3 style="margin-top:8px">AI อ่านสลิป (เลือกอย่างใดอย่างหนึ่ง เว้นว่าง = กรอกเอง)</h3>
+      <h3 style="margin-top:8px">อ่านสลิป: ค่าเริ่มต้นคืออ่านในเครื่องฟรี ไม่ต้องตั้งอะไร · ถ้าใส่ key/proxy ด้านล่าง จะใช้ AI แทน (แม่นกว่า แต่เสียเงิน)</h3>
       <label>Anthropic API key (เก็บในเครื่องนี้ เรียก API ตรง ไม่ต้องมี Worker)</label><input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-...">
       <label>โมเดล (เว้นว่าง = claude-haiku-5-5)</label><input id="sModel" type="text" placeholder="claude-haiku-5-5">
       <label>หรือ URL ของ proxy</label><input id="sProxy" type="url" placeholder="https://....workers.dev">
       <label>APP_TOKEN ของ proxy</label><input id="sToken" type="password" autocomplete="off">
       <div class="row"><button class="primary" id="sSave">บันทึกตั้งค่า</button><button id="exportBtn">ส่งออก CSV</button></div>
-      <p class="mute">ข้อมูลเก็บในเครื่องนี้เท่านั้น ล้างข้อมูลเบราว์เซอร์แล้วหาย ควรส่งออก CSV สำรองเป็นระยะ · ตอนให้ AI อ่าน รูปสลิปทั้งใบจะถูกส่งไป Anthropic</p>
+      <p class="mute">ข้อมูลเก็บในเครื่องนี้เท่านั้น ล้างข้อมูลเบราว์เซอร์แล้วหาย ควรส่งออก CSV สำรองเป็นระยะ · โหมดฟรี: รูปสลิปไม่ออกจากเครื่อง · โหมด AI: รูปสลิปทั้งใบจะถูกส่งไป Anthropic</p>
     </details>
   </div>
 </main>
@@ -96,6 +96,7 @@ h3{margin:0 0 8px;font-size:15px;color:var(--mute);font-weight:600}
   <form id="form" method="dialog">
     <img id="slipPrev" alt="" hidden>
     <div class="mute" id="status" style="margin-bottom:8px"></div>
+    <details id="ocrBox" hidden><summary class="mute">ข้อความที่อ่านได้จากสลิป</summary><pre id="ocrText" class="mute" style="white-space:pre-wrap;margin:4px 0 8px"></pre></details>
     <label>ยอด (บาท)</label><input id="fAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required>
     <label>ร้าน/ผู้รับ</label><input id="fMerchant" type="text" maxlength="80">
     <label>หมวด</label><select id="fCat"></select>
