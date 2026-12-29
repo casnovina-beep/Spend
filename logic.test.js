@@ -186,4 +186,20 @@ t('parseSlipText: result passes through cleanExtraction unchanged for valid data
   assert.deepStrictEqual(r, { amount: 1250, merchant: 'ร้านกาแฟ ดอยช้าง', date: '2026-12-28', category: 'อาหาร' });
 });
 
+// ---------- REAL Krungthai slips (OCR output copied from real runs; people's names replaced with fake ones) ----------
+const REAL_TRANSFER = '9 เอน |(หนทยูไทลเ\n[ กรุงไทย\nโอนเงินสําเรือ\nรหัสอฮ้างอิง เธ9๒0ฝ่ส่อ61โ6974ล3ฝ่\n๐  อาก\nนายทดสอบ ระบบ\nกรุงไทย\n%%%-%-%%675-9\n5  ไปยัง\nนาย สมชาย ใจดี\nพร้อมเพย์\n%%%-%%%%%%%%-5919\nจํานวนเงิน                         100.00 บาท\nค่าธรรมเนียม                           0.00 บาท\nนที่ทํารายการ                 28 ธ.ค. 2569 - 19:48';
+const REAL_DROPPED_DOT = 'โอนเงินสําเรือ\n๐  อาก\nนายทดสอบ ระบบ\n%%%-%-%%675-9\n๒    ไปยัง\nนางสาว สมหญิง ตัวอย่าง\nพร้อมเพย์\n%%% %%% 3699\nจํานวนเงิน                          30 00 บาท\nค่าธรรมเนียม                           0.00 บาท\nนทีทํารายการ                 28 ธ.ค. 2569 - 18:17';
+const REAL_BILL_ENG = 'จ่ายบิลสําเร็อ\nรหัสอ้างอิง\n(26122863621896610414\n๐  อาก\nนายทดสอบ ระบบ\n%%%-%-%%675-9\nต   ไปยัง\nA la carte restaurant\n(010753600031501)\nรหัสร้านค้า                   6<8000002124555\nรหัสธุรกรรม            6๕6250046ธ800000ม21245\n5\nจํานวนเงิน                   70.00 บาท\nค่าธรรมเนียม                            0.00 บาท\nนทีทํารายการ                 28 ธ.ค. 2569 - 18:22';
+t('real slip (transfer): amount, date and recipient found despite icon junk before "ไปยัง"', () => {
+  assert.deepStrictEqual(L.parseSlipText(REAL_TRANSFER, NOW), { amount: 100, merchant: 'นาย สมชาย ใจดี', date: '2026-12-28', category: 'อื่นๆ' });
+});
+t('real slip: decimal point lost by OCR ("30 00 บาท") still gives 30', () => {
+  const r = L.parseSlipText(REAL_DROPPED_DOT, NOW);
+  assert.strictEqual(r.amount, 30); assert.strictEqual(r.merchant, 'นางสาว สมหญิง ตัวอย่าง'); assert.strictEqual(r.date, '2026-12-28');
+});
+t('real slip (bill payment, English merchant name): restaurant -> อาหาร; merchant-code line is not taken as the name', () => {
+  assert.deepStrictEqual(L.parseSlipText(REAL_BILL_ENG, NOW), { amount: 70, merchant: 'A la carte restaurant', date: '2026-12-28', category: 'อาหาร' });
+  assert.strictEqual(L.parseSlipText('รหัสร้านค้า KB000002124555\nจำนวนเงิน 5.00 บาท', NOW).merchant, '');
+});
+
 console.log('\n' + n + ' tests passed');

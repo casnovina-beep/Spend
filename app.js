@@ -375,7 +375,8 @@ async function ocrSlip(file, onStatus) {
   const T = await loadTesseract();
   const abs = (p) => new URL(p, document.baseURI).href;
   onStatus('กำลังโหลดตัวอ่านสลิป (ครั้งแรกอาจช้า)…');
-  const worker = await T.createWorker('tha', 1, {
+  // Thai + English: Thai-only misread English shop names ("A la carte restaurant") in real-slip testing.
+  const worker = await T.createWorker('tha+eng', 1, {
     workerPath: abs('vendor/worker.min.js'), corePath: abs('vendor/core'), langPath: abs('vendor/lang'), gzip: true,
   });
   try {

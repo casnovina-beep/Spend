@@ -234,6 +234,12 @@
       return { nums: numbersIn(l), skip: /ธรรมเนียม|คงเหลือ|fee|balance/i.test(c), baht: /บาท|thb|baht/i.test(c), label: /จำนวน|amount/i.test(c) };
     });
     for (let i = 0; i < info.length; i++) if (!info[i].skip && info[i].baht && info[i].nums.length) return info[i].nums[0];
+    // OCR sometimes drops the decimal point on a baht line: "30 00 บาท" (seen on a real slip)
+    for (let i = 0; i < lines.length; i++) {
+      if (info[i].skip || !info[i].baht) continue;
+      const m = /(\d{1,3}(?:,\d{3})*|\d+)\s(\d{2})\s*(?:บาท|thb|baht)/i.exec(lines[i]);
+      if (m) { const v = parseFloat(m[1].replace(/,/g, '') + '.' + m[2]); if (v > 0) return v; }
+    }
     for (let i = 0; i < info.length; i++) {
       if (!info[i].label) continue;
       const cand = info[i].nums.length ? info[i] : info[i + 1];
@@ -247,8 +253,10 @@
   const ACCOUNT_LIKE = /^[\dxX*%\-\s๐-๙]+$/;
   function parseSlipMerchant(lines) {
     const re = /^\s*(ไปยัง|ผู้รับเงิน|ผู้รับ|ถึง|ร้านค้า|ชื่อร้านค้า|ชื่อร้าน|to|merchant|payee)\s*[:：]?\s*(.*)$/i;
+    // Real slips put an icon before the label, which OCR turns into a stray character: "5  ไปยัง"
+    const loose = /(?:^|\s)(ไปยัง|ผู้รับเงิน|ผู้รับ)\s*[:：]?\s*(.*)$/;
     for (let i = 0; i < lines.length; i++) {
-      const m = re.exec(lines[i]);
+      const m = re.exec(lines[i]) || loose.exec(lines[i]);
       if (!m) continue;
       let name = m[2].trim();
       if (!name || ACCOUNT_LIKE.test(name)) {
@@ -264,7 +272,7 @@
   }
 
   const CATEGORY_WORDS = [
-    ['อาหาร', ['อาหาร', 'กาแฟ', 'คาเฟ่', 'cafe', 'coffee', 'ข้าว', 'ก๋วยเตี๋ยว', 'ส้มตำ', 'หมูกระทะ', 'ชานม', 'เบเกอรี่', 'bakery', 'kfc', 'mcdonald', 'starbucks', 'pizza', 'ชาบู', 'ซูชิ']],
+    ['อาหาร', ['restaurant', 'kitchen', 'bistro', 'grill', 'steak', 'noodle', 'อาหาร', 'กาแฟ', 'คาเฟ่', 'cafe', 'coffee', 'ข้าว', 'ก๋วยเตี๋ยว', 'ส้มตำ', 'หมูกระทะ', 'ชานม', 'เบเกอรี่', 'bakery', 'kfc', 'mcdonald', 'starbucks', 'pizza', 'ชาบู', 'ซูชิ']],
     ['เดินทาง', ['grab', 'bolt', 'taxi', 'แท็กซี่', 'รถไฟ', 'bts', 'mrt', 'ปตท', 'ptt', 'shell', 'บางจาก', 'น้ำมัน', 'ทางด่วน', 'easy pass', 'airasia', 'nok air', 'ที่จอดรถ']],
     ['ช้อปปิ้ง', ['shopee', 'lazada', '7-eleven', 'seven', 'เซเว่น', 'โลตัส', 'lotus', 'บิ๊กซี', 'big c', 'tops', 'makro', 'แมคโคร', 'ห้างสรรพสินค้า', 'central', 'เซ็นทรัล', 'ซูเปอร์มาร์เก็ต']],
     ['บิลและบริการ', ['ไฟฟ้า', 'ประปา', 'การไฟฟ้า', 'ais', 'true', 'dtac', 'ทรู', 'อินเทอร์เน็ต', 'internet', 'ค่าน้ำ', 'ค่าไฟ', 'โทรศัพท์', 'ประกัน', 'insurance']],
